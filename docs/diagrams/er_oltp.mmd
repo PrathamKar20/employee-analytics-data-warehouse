@@ -1,0 +1,79 @@
+erDiagram
+    Departments {
+        INT department_id PK
+        VARCHAR_100 department_name UK
+    }
+
+    Employees {
+        INT employee_id PK
+        VARCHAR_80 first_name
+        VARCHAR_80 last_name
+        TINYINT age
+        VARCHAR_20 gender
+        VARCHAR_20 marital_status
+        TINYINT education
+        VARCHAR_100 job_role
+        TINYINT job_level
+        DECIMAL_12_2 monthly_income
+        DATE hire_date
+        TINYINT years_at_company
+        CHAR_1 attrition
+        CHAR_1 overtime
+        INT department_id FK
+        INT manager_id FK "nullable self-ref"
+        TIMESTAMP created_at
+        TIMESTAMP updated_at
+    }
+
+    Employee_History {
+        BIGINT history_id PK
+        INT employee_id FK
+        INT department_id FK
+        VARCHAR_100 job_role
+        TINYINT job_level
+        DECIMAL_12_2 monthly_income
+        DATE effective_date
+        TIMESTAMP created_at
+    }
+
+    Projects {
+        INT project_id PK
+        VARCHAR_150 project_name
+        INT department_id FK
+        DATE start_date
+        DATE end_date "nullable"
+        VARCHAR_30 status
+        DECIMAL_14_2 budget
+    }
+
+    Assignments {
+        BIGINT assignment_id PK
+        INT employee_id FK
+        INT project_id FK
+        VARCHAR_100 role_on_project
+        DECIMAL_5_2 allocation_pct
+        DATE assigned_date
+        DATE end_date "nullable"
+    }
+
+    Reviews {
+        BIGINT review_id PK
+        INT employee_id FK
+        INT project_id FK "nullable"
+        DATE review_date
+        TINYINT performance_rating
+        TINYINT job_satisfaction
+        TINYINT work_life_balance
+        TINYINT environment_satisfaction
+        TEXT reviewer_comments "nullable"
+    }
+
+    Departments ||--o{ Employees : "contains"
+    Employees o|--o{ Employees : "manages"
+    Employees ||--o{ Employee_History : "tracks changes"
+    Departments ||--o{ Employee_History : "historical dept"
+    Departments ||--o{ Projects : "owns"
+    Employees ||--o{ Assignments : "assigned to"
+    Projects ||--o{ Assignments : "staffed by"
+    Employees ||--o{ Reviews : "receives"
+    Projects o|--o{ Reviews : "reviewed under"

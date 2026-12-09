@@ -1,0 +1,62 @@
+erDiagram
+    Dim_Department {
+        INT department_key PK "Surrogate"
+        INT department_id UK "Business Key"
+        VARCHAR_100 department_name
+    }
+
+    Dim_Employee {
+        BIGINT employee_key PK "Surrogate"
+        INT employee_id "Business Key (non-unique SCD2)"
+        VARCHAR_200 full_name
+        VARCHAR_100 job_role
+        TINYINT job_level
+        DECIMAL_12_2 monthly_income
+        INT department_id
+        VARCHAR_100 department_name
+        CHAR_1 attrition
+        CHAR_1 overtime
+        DATE start_date
+        DATE end_date "9999-12-31 if current"
+        TINYINT_1 is_current
+    }
+
+    Dim_Project {
+        INT project_key PK "Surrogate (-1 = No Project)"
+        INT project_id UK "Business Key (-1 = No Project)"
+        VARCHAR_150 project_name
+        VARCHAR_30 status
+        DATE start_date "nullable"
+        DATE end_date "nullable"
+    }
+
+    Dim_Date {
+        INT date_key PK "YYYYMMDD"
+        DATE full_date UK
+        SMALLINT year
+        TINYINT quarter
+        TINYINT month
+        VARCHAR_15 month_name
+        TINYINT week
+        TINYINT day
+        TINYINT_1 is_weekend
+    }
+
+    Fact_PerformanceReviews {
+        BIGINT fact_id PK "Grain: 1 row per review"
+        BIGINT review_id UK
+        BIGINT employee_key FK
+        INT department_key FK
+        INT project_key FK "default -1"
+        INT date_key FK
+        TINYINT performance_rating
+        TINYINT job_satisfaction
+        TINYINT work_life_balance
+        TINYINT environment_satisfaction
+        TINYINT_1 attrition_flag
+    }
+
+    Dim_Employee ||--o{ Fact_PerformanceReviews : "SCD2 point-in-time"
+    Dim_Department ||--o{ Fact_PerformanceReviews : "department_key"
+    Dim_Project ||--o{ Fact_PerformanceReviews : "project_key"
+    Dim_Date ||--o{ Fact_PerformanceReviews : "date_key"
