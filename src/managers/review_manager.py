@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import logging
+from datetime import date
 from typing import Any
 
 import pandas as pd
 
-from src.entities._helpers import validate_review_dates
+from src.entities._helpers import coerce_date, validate_review_dates
 from src.entities.review import Review
 from src.managers.base_manager import BaseManager
 
@@ -82,10 +83,17 @@ class ReviewManager(BaseManager):
         project_id: int | None = None,
         limit: int = 100,
         offset: int = 0,
+        start_date: date | str | None = None,
+        end_date: date | str | None = None,
     ) -> pd.DataFrame:
-        """List reviews with optional employee_id and/or project_id filters."""
+        """List reviews with optional employee, project, and review_date range filters."""
         if limit <= 0 or offset < 0:
             raise ValueError("limit must be positive and offset must be non-negative.")
+
+        parsed_start = coerce_date(start_date, "start_date") if start_date is not None else None
+        parsed_end = coerce_date(end_date, "end_date") if end_date is not None else None
+        if parsed_start is not None and parsed_end is not None and parsed_end < parsed_start:
+            raise ValueError("end_date cannot be earlier than start_date.")
 
         cols = (
             "review_id",
@@ -119,6 +127,12 @@ class ReviewManager(BaseManager):
         if project_id is not None:
             clauses.append("r.project_id = %s")
             params.append(int(project_id))
+        if parsed_start is not None:
+            clauses.append("r.review_date >= %s")
+            params.append(parsed_start)
+        if parsed_end is not None:
+            clauses.append("r.review_date <= %s")
+            params.append(parsed_end)
         if clauses:
             sql += " WHERE " + " AND ".join(clauses)
         sql += " ORDER BY r.review_date DESC, r.review_id DESC LIMIT %s OFFSET %s"

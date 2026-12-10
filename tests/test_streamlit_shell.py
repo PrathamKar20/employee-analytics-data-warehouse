@@ -168,7 +168,7 @@ def test_shell_handles_config_and_connection_errors_gracefully(monkeypatch: pyte
     [
         ("pages/1_Employee_Management.py", "Employee Management", "Directory & Search"),
         ("pages/2_Project_Management.py", "Project Management", "Project Directory"),
-        ("pages/3_Performance_Reviews.py", "Performance Reviews", "placeholder"),
+        ("pages/3_Performance_Reviews.py", "Performance Reviews", "Review Directory"),
         ("pages/4_Analytics_Dashboard.py", "Analytics Dashboard", "placeholder"),
     ],
 )

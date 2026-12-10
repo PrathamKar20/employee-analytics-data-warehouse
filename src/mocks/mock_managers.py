@@ -12,6 +12,7 @@ from typing import Any
 import pandas as pd
 
 from src.entities._helpers import (
+    coerce_date,
     validate_assignment_inputs,
     validate_assignment_rules,
     validate_review_dates,
@@ -746,14 +747,24 @@ class MockReviewManager:
         r.validate()
         emp = next((e for e in self._store.employees if e["employee_id"] == int(r.employee_id)), None)
         validate_review_dates(emp, r.review_date)
+        if r.project_id is not None and not any(
+            p["project_id"] == int(r.project_id) for p in self._store.projects
+        ):
+            raise ValueError(f"Cannot associate review with nonexistent project_id={r.project_id}.")
         new_id = max((x["review_id"] for x in self._store.reviews), default=0) + 1
         self._store.reviews.append({**r.to_dict(), "review_id": new_id})
         return new_id
 
     def get_review(self, review_id: int) -> dict[str, Any] | None:
+        emp_map = {e["employee_id"]: f"{e['first_name']} {e['last_name']}" for e in self._store.employees}
+        proj_map = {p["project_id"]: p["project_name"] for p in self._store.projects}
         for r in self._store.reviews:
             if r["review_id"] == int(review_id):
-                return dict(r)
+                return {
+                    **r,
+                    "employee_name": emp_map.get(r["employee_id"], "[DEMO] Unknown"),
+                    "project_name": proj_map.get(r["project_id"]) if r["project_id"] is not None else None,
+                }
         return None
 
     def list_reviews(
@@ -762,12 +773,26 @@ class MockReviewManager:
         project_id: int | None = None,
         limit: int = 100,
         offset: int = 0,
+        start_date: date | str | None = None,
+        end_date: date | str | None = None,
     ) -> pd.DataFrame:
+        if limit <= 0 or offset < 0:
+            raise ValueError("limit must be positive and offset must be non-negative.")
+        parsed_start = coerce_date(start_date, "start_date") if start_date is not None else None
+        parsed_end = coerce_date(end_date, "end_date") if end_date is not None else None
+        if parsed_start is not None and parsed_end is not None and parsed_end < parsed_start:
+            raise ValueError("end_date cannot be earlier than start_date.")
+
         rows = self._store.reviews
         if employee_id is not None:
             rows = [r for r in rows if r["employee_id"] == int(employee_id)]
         if project_id is not None:
             rows = [r for r in rows if r["project_id"] == int(project_id)]
+        if parsed_start is not None:
+            rows = [r for r in rows if r["review_date"] >= parsed_start]
+        if parsed_end is not None:
+            rows = [r for r in rows if r["review_date"] <= parsed_end]
+        rows = sorted(rows, key=lambda r: (r["review_date"], r["review_id"]), reverse=True)
         emp_map = {e["employee_id"]: f"{e['first_name']} {e['last_name']}" for e in self._store.employees}
         proj_map = {p["project_id"]: p["project_name"] for p in self._store.projects}
         enriched = [
@@ -815,6 +840,12 @@ class MockReviewManager:
         validated = Review(**merged)
         emp = next((e for e in self._store.employees if e["employee_id"] == int(rev["employee_id"])), None)
         validate_review_dates(emp, validated.review_date)
+        if validated.project_id is not None and not any(
+            p["project_id"] == int(validated.project_id) for p in self._store.projects
+        ):
+            raise ValueError(
+                f"Cannot associate review with nonexistent project_id={validated.project_id}."
+            )
         rev.update(fields)
         if "review_date" in fields:
             rev["review_date"] = validated.review_date
