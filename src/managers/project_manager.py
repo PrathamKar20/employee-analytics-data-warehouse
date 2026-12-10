@@ -63,8 +63,9 @@ class ProjectManager(BaseManager):
         status: str | None = None,
         limit: int = 100,
         offset: int = 0,
+        search: str | None = None,
     ) -> pd.DataFrame:
-        """List OLTP projects with optional department/status filters and assignment counts."""
+        """List OLTP projects with optional department, status, search filters, and assignment counts."""
         if limit <= 0 or offset < 0:
             raise ValueError("limit must be positive and offset must be non-negative.")
 
@@ -96,6 +97,14 @@ class ProjectManager(BaseManager):
         if status is not None:
             clauses.append("p.status = %s")
             params.append(status)
+        search_term = str(search).strip() if search is not None else ""
+        if search_term:
+            if search_term.isdigit():
+                clauses.append("(p.project_id = %s OR p.project_name LIKE %s)")
+                params.extend([int(search_term), f"%{search_term}%"])
+            else:
+                clauses.append("p.project_name LIKE %s")
+                params.append(f"%{search_term}%")
         if clauses:
             sql += " WHERE " + " AND ".join(clauses)
         sql += """
@@ -209,12 +218,20 @@ class ProjectManager(BaseManager):
             )
             return int(cur.lastrowid or 0)
 
-    def get_project_assignments(self, project_id: int, limit: int = 200) -> pd.DataFrame:
-        """Return employee assignments and allocation percentages for a project."""
+    def get_project_assignments(
+        self,
+        project_id: int | None = None,
+        limit: int = 200,
+        employee_id: int | None = None,
+    ) -> pd.DataFrame:
+        """Return project assignments filtered by project_id and/or employee_id."""
         if limit <= 0:
             raise ValueError("limit must be positive.")
         cols = (
             "assignment_id",
+            "project_id",
+            "project_name",
+            "project_status",
             "employee_id",
             "full_name",
             "job_role",
@@ -225,14 +242,24 @@ class ProjectManager(BaseManager):
         )
         sql = """
         SELECT
-            a.assignment_id, a.employee_id,
-            CONCAT(e.first_name, ' ', e.last_name) AS full_name,
+            a.assignment_id, a.project_id, p.project_name, p.status AS project_status,
+            a.employee_id, CONCAT(e.first_name, ' ', e.last_name) AS full_name,
             e.job_role, a.role_on_project, a.allocation_pct,
             a.assigned_date, a.end_date
         FROM Assignments a
+        INNER JOIN Projects p ON p.project_id = a.project_id
         INNER JOIN Employees e ON e.employee_id = a.employee_id
-        WHERE a.project_id = %s
-        ORDER BY a.allocation_pct DESC, a.assignment_id ASC
-        LIMIT %s
         """
-        return self.fetch_df(sql, (int(project_id), int(limit)), schema="oltp", columns=cols)
+        clauses: list[str] = []
+        params: list[Any] = []
+        if project_id is not None:
+            clauses.append("a.project_id = %s")
+            params.append(int(project_id))
+        if employee_id is not None:
+            clauses.append("a.employee_id = %s")
+            params.append(int(employee_id))
+        if clauses:
+            sql += " WHERE " + " AND ".join(clauses)
+        sql += " ORDER BY a.allocation_pct DESC, a.assignment_id ASC LIMIT %s"
+        params.append(int(limit))
+        return self.fetch_df(sql, tuple(params), schema="oltp", columns=cols)

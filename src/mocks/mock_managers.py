@@ -577,12 +577,25 @@ class MockProjectManager:
         status: str | None = None,
         limit: int = 100,
         offset: int = 0,
+        search: str | None = None,
     ) -> pd.DataFrame:
+        if limit <= 0 or offset < 0:
+            raise ValueError("limit must be positive and offset must be non-negative.")
         rows = self._store.projects
         if department_id is not None:
             rows = [p for p in rows if p["department_id"] == int(department_id)]
         if status is not None:
             rows = [p for p in rows if p["status"] == status]
+        search_term = str(search).strip() if search is not None else ""
+        if search_term:
+            needle = search_term.lower()
+            rows = [
+                p
+                for p in rows
+                if needle in p["project_name"].lower()
+                or (search_term.isdigit() and p["project_id"] == int(search_term))
+            ]
+        rows = sorted(rows, key=lambda p: p["project_id"])
         enriched = []
         for p in rows[offset : offset + limit]:
             assigned = len({a["employee_id"] for a in self._store.assignments if a["project_id"] == p["project_id"]})
@@ -606,11 +619,24 @@ class MockProjectManager:
         proj = next((p for p in self._store.projects if p["project_id"] == int(project_id)), None)
         if proj is None or not fields:
             return False
-        if "status" in fields and fields["status"] not in VALID_PROJECT_STATUSES:
-            raise ValueError(f"Invalid project status: {fields['status']!r}")
+        allowed = {"project_name", "department_id", "start_date", "end_date", "status", "budget"}
+        unknown = set(fields.keys()) - allowed
+        if unknown:
+            raise ValueError(f"Unsupported project update field(s): {sorted(unknown)}")
+        merged = {
+            "project_name": fields.get("project_name", proj["project_name"]),
+            "department_id": fields.get("department_id", proj["department_id"]),
+            "start_date": fields.get("start_date", proj["start_date"]),
+            "end_date": fields.get("end_date", proj["end_date"]),
+            "status": fields.get("status", proj["status"]),
+            "budget": fields.get("budget", proj["budget"]),
+        }
+        Project(project_id=int(project_id), **merged).validate()
         for k, v in fields.items():
             if k in proj:
                 proj[k] = v
+        if "department_id" in fields:
+            proj["department_name"] = self._store._dept_map.get(int(proj["department_id"]), "Unknown")
         return True
 
     def assign_employee(
@@ -658,26 +684,45 @@ class MockProjectManager:
         )
         return new_id
 
-    def get_project_assignments(self, project_id: int, limit: int = 200) -> pd.DataFrame:
+    def get_project_assignments(
+        self,
+        project_id: int | None = None,
+        limit: int = 200,
+        employee_id: int | None = None,
+    ) -> pd.DataFrame:
+        if limit <= 0:
+            raise ValueError("limit must be positive.")
         emp_map = {e["employee_id"]: e for e in self._store.employees}
+        proj_map = {p["project_id"]: p for p in self._store.projects}
         rows = []
         for a in self._store.assignments:
-            if a["project_id"] == int(project_id):
-                e = emp_map.get(a["employee_id"], {})
-                rows.append(
-                    {
-                        "assignment_id": a["assignment_id"],
-                        "employee_id": a["employee_id"],
-                        "full_name": f"{e.get('first_name', '')} {e.get('last_name', '')}".strip(),
-                        "job_role": e.get("job_role", ""),
-                        "role_on_project": a["role_on_project"],
-                        "allocation_pct": a["allocation_pct"],
-                        "assigned_date": a["assigned_date"],
-                        "end_date": a["end_date"],
-                    }
-                )
+            if project_id is not None and a["project_id"] != int(project_id):
+                continue
+            if employee_id is not None and a["employee_id"] != int(employee_id):
+                continue
+            e = emp_map.get(a["employee_id"], {})
+            p = proj_map.get(a["project_id"], {})
+            rows.append(
+                {
+                    "assignment_id": a["assignment_id"],
+                    "project_id": a["project_id"],
+                    "project_name": p.get("project_name", ""),
+                    "project_status": p.get("status", ""),
+                    "employee_id": a["employee_id"],
+                    "full_name": f"{e.get('first_name', '')} {e.get('last_name', '')}".strip(),
+                    "job_role": e.get("job_role", ""),
+                    "role_on_project": a["role_on_project"],
+                    "allocation_pct": a["allocation_pct"],
+                    "assigned_date": a["assigned_date"],
+                    "end_date": a["end_date"],
+                }
+            )
+        rows.sort(key=lambda r: (-float(r["allocation_pct"]), int(r["assignment_id"])))
         cols = [
             "assignment_id",
+            "project_id",
+            "project_name",
+            "project_status",
             "employee_id",
             "full_name",
             "job_role",
