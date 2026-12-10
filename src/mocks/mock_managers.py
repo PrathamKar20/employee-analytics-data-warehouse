@@ -935,10 +935,20 @@ class MockAnalyticsManager:
         return df.reset_index(drop=True)
 
     def attrition_risk_by_department(self) -> pd.DataFrame:
+        cols = [
+            "department_name",
+            "headcount",
+            "attrition_count",
+            "attrition_rate",
+            "overtime_count",
+            "overtime_pct",
+            "avg_satisfaction",
+            "avg_work_life_balance",
+            "avg_environment_satisfaction",
+        ]
+        if not self._store.employees:
+            return pd.DataFrame(columns=cols)
         emp_df = pd.DataFrame(self._store.employees)
-        rev_df = pd.DataFrame(self._store.reviews).merge(
-            emp_df[["employee_id", "department_name"]], on="employee_id", how="left"
-        )
         emp_agg = emp_df.groupby("department_name", as_index=False).agg(
             headcount=("employee_id", "count"),
             attrition_count=("attrition", lambda s: int((s == "Y").sum())),
@@ -946,6 +956,14 @@ class MockAnalyticsManager:
         )
         emp_agg["attrition_rate"] = (100.0 * emp_agg["attrition_count"] / emp_agg["headcount"]).round(2)
         emp_agg["overtime_pct"] = (100.0 * emp_agg["overtime_count"] / emp_agg["headcount"]).round(2)
+        if not self._store.reviews:
+            for col in ("avg_satisfaction", "avg_work_life_balance", "avg_environment_satisfaction"):
+                emp_agg[col] = None
+            return emp_agg.sort_values(["attrition_rate", "department_name"], ascending=[False, True]).reset_index(drop=True)[cols]
+
+        rev_df = pd.DataFrame(self._store.reviews).merge(
+            emp_df[["employee_id", "department_name"]], on="employee_id", how="left"
+        )
         sat_agg = rev_df.groupby("department_name", as_index=False).agg(
             avg_satisfaction=("job_satisfaction", "mean"),
             avg_work_life_balance=("work_life_balance", "mean"),
@@ -954,9 +972,23 @@ class MockAnalyticsManager:
         merged = emp_agg.merge(sat_agg, on="department_name", how="left").sort_values(
             ["attrition_rate", "department_name"], ascending=[False, True]
         )
-        return merged.reset_index(drop=True)
+        return merged.reset_index(drop=True)[cols]
 
     def project_bottlenecks(self) -> pd.DataFrame:
+        cols = [
+            "project_id",
+            "project_name",
+            "status",
+            "assigned_count",
+            "avg_allocation_pct",
+            "review_count",
+            "avg_rating",
+            "review_coverage_pct",
+            "workload_rank",
+            "bottleneck_indicator",
+        ]
+        if not self._store.projects:
+            return pd.DataFrame(columns=cols)
         rows = []
         for idx, p in enumerate(self._store.projects, start=1):
             assigns = [a for a in self._store.assignments if a["project_id"] == p["project_id"]]
@@ -966,6 +998,16 @@ class MockAnalyticsManager:
             rev_cnt = len(revs)
             avg_rat = round(sum(r["performance_rating"] for r in revs) / rev_cnt, 4) if rev_cnt else None
             cov = round(100.0 * rev_cnt / assigned_cnt, 2) if assigned_cnt else None
+            if assigned_cnt == 0:
+                indicator = "[DEMO] Unstaffed"
+            elif rev_cnt == 0:
+                indicator = "[DEMO] Unreviewed Staffed Project"
+            elif (avg_alloc or 0) >= 64:
+                indicator = "[DEMO] High Avg Allocation"
+            elif (cov or 0) < 75.0:
+                indicator = "[DEMO] Low Review Coverage"
+            else:
+                indicator = "[DEMO] Normal"
             rows.append(
                 {
                     "project_id": p["project_id"],
@@ -977,10 +1019,10 @@ class MockAnalyticsManager:
                     "avg_rating": avg_rat,
                     "review_coverage_pct": cov,
                     "workload_rank": idx,
-                    "bottleneck_indicator": "[DEMO] High Avg Allocation" if (avg_alloc or 0) >= 64 else "[DEMO] Normal",
+                    "bottleneck_indicator": indicator,
                 }
             )
-        return pd.DataFrame(rows)
+        return pd.DataFrame(rows)[cols]
 
     def employee_scd_history(self, employee_id: int) -> pd.DataFrame:
         return MockEmployeeManager(self._store).get_employee_scd_history(employee_id)
