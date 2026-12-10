@@ -29,6 +29,9 @@ CREATE TABLE IF NOT EXISTS Dim_Department (
 -- employee_id is intentionally NON-UNIQUE so multiple historical versions can
 -- coexist, bounded by [start_date, end_date] with end_date = '9999-12-31' and
 -- is_current = 1 for the active version.
+-- attrition and overtime allow NULL for historical versions (is_current = 0)
+-- because Employee_History does not track those attributes; current versions
+-- populate them from employee_oltp.Employees.
 -- -----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS Dim_Employee (
     employee_key    BIGINT           NOT NULL AUTO_INCREMENT,
@@ -39,8 +42,8 @@ CREATE TABLE IF NOT EXISTS Dim_Employee (
     monthly_income  DECIMAL(12, 2)   NOT NULL,
     department_id   INT              NOT NULL,
     department_name VARCHAR(100)     NOT NULL,
-    attrition       CHAR(1)          NOT NULL DEFAULT 'N',
-    overtime        CHAR(1)          NOT NULL DEFAULT 'N',
+    attrition       CHAR(1)          NULL DEFAULT NULL,
+    overtime        CHAR(1)          NULL DEFAULT NULL,
     start_date      DATE             NOT NULL,
     end_date        DATE             NOT NULL DEFAULT '9999-12-31',
     is_current      TINYINT(1)       NOT NULL DEFAULT 1,
@@ -50,8 +53,8 @@ CREATE TABLE IF NOT EXISTS Dim_Employee (
     KEY idx_dim_emp_dept_current (department_id, is_current),
     CONSTRAINT chk_dim_emp_job_level CHECK (job_level BETWEEN 1 AND 5),
     CONSTRAINT chk_dim_emp_income CHECK (monthly_income > 0),
-    CONSTRAINT chk_dim_emp_attrition CHECK (attrition IN ('Y', 'N')),
-    CONSTRAINT chk_dim_emp_overtime CHECK (overtime IN ('Y', 'N')),
+    CONSTRAINT chk_dim_emp_attrition CHECK (attrition IS NULL OR attrition IN ('Y', 'N')),
+    CONSTRAINT chk_dim_emp_overtime CHECK (overtime IS NULL OR overtime IN ('Y', 'N')),
     CONSTRAINT chk_dim_emp_is_current CHECK (is_current IN (0, 1)),
     CONSTRAINT chk_dim_emp_dates CHECK (end_date >= start_date)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
