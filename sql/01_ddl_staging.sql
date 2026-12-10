@@ -15,7 +15,10 @@ USE employee_staging;
 -- -----------------------------------------------------------------------------
 -- Table: stg_ibm_employees
 -- Holds all 35 original IBM HR Analytics columns in raw form without
--- transformations, plus a surrogate staging row ID and ingestion timestamp.
+-- transformations, plus synthetic Faker-generated FirstName and LastName
+-- attributes (not part of the original IBM dataset) for downstream OLTP
+-- Employees and Dim_Employee population, along with a surrogate staging row ID
+-- and ingestion timestamp.
 -- UNIQUE(EmployeeNumber) prevents duplicate employee loads while supporting
 -- idempotent reloads (via TRUNCATE or INSERT ... ON DUPLICATE KEY UPDATE).
 -- -----------------------------------------------------------------------------
@@ -56,6 +59,9 @@ CREATE TABLE IF NOT EXISTS stg_ibm_employees (
     YearsInCurrentRole         INT          NOT NULL,
     YearsSinceLastPromotion    INT          NOT NULL,
     YearsWithCurrManager       INT          NOT NULL,
+    -- Synthetic Faker-generated name attributes (not in original IBM dataset)
+    FirstName                  VARCHAR(80)  NOT NULL,
+    LastName                   VARCHAR(80)  NOT NULL,
     loaded_at                  TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (stg_id),
     UNIQUE KEY uq_stg_ibm_employee_number (EmployeeNumber),

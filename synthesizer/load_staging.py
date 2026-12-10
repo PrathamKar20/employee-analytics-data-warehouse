@@ -23,6 +23,7 @@ from synthesizer.synthesize import (
     DEFAULT_EMPLOYEES_OUT,
     DEFAULT_HISTORY_OUT,
     DEFAULT_RAW_CSV,
+    EXTRA_OLTP_COLUMNS,
     HISTORY_COLUMNS,
     IBM_COLUMNS,
     validate_synthesized_data,
@@ -34,9 +35,11 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
+STAGING_EMPLOYEE_COLUMNS: tuple[str, ...] = IBM_COLUMNS + EXTRA_OLTP_COLUMNS
+
 STG_EMPLOYEES_INSERT_SQL = f"""
-INSERT INTO stg_ibm_employees ({", ".join(IBM_COLUMNS)})
-VALUES ({", ".join(["%s"] * len(IBM_COLUMNS))})
+INSERT INTO stg_ibm_employees ({", ".join(STAGING_EMPLOYEE_COLUMNS)})
+VALUES ({", ".join(["%s"] * len(STAGING_EMPLOYEE_COLUMNS))})
 """
 
 STG_HISTORY_INSERT_SQL = """
@@ -78,8 +81,12 @@ def _get_staging_connection() -> mysql.connector.MySQLConnection:
 
 
 def _prepare_employee_tuples(df: pd.DataFrame) -> list[tuple]:
-    """Convert employee DataFrame columns (35 IBM fields) to native Python tuples."""
-    sub = df[list(IBM_COLUMNS)]
+    """Convert employee DataFrame columns (35 IBM + FirstName/LastName) to native Python tuples."""
+    missing = [c for c in STAGING_EMPLOYEE_COLUMNS if c not in df.columns]
+    if missing:
+        raise ValueError(f"Employees DataFrame missing required staging columns: {missing}")
+
+    sub = df[list(STAGING_EMPLOYEE_COLUMNS)]
     # Ensure native Python int/str types rather than NumPy scalars
     records: list[tuple] = []
     for row in sub.itertuples(index=False, name=None):

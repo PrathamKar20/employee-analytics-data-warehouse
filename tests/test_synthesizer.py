@@ -8,6 +8,11 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
+from synthesizer.load_staging import (
+    STAGING_EMPLOYEE_COLUMNS,
+    STG_EMPLOYEES_INSERT_SQL,
+    _prepare_employee_tuples,
+)
 from synthesizer.synthesize import (
     DEFAULT_RAW_CSV,
     EXTRA_OLTP_COLUMNS,
@@ -110,3 +115,41 @@ def test_validation_rejects_invalid_records(raw_df: pd.DataFrame) -> None:
     )
     with pytest.raises(AssertionError, match="chronologically"):
         validate_synthesized_data(raw_df, emp_df, bad_hist, min_employees=2000)
+
+
+def test_name_columns_required_and_non_empty(raw_df: pd.DataFrame) -> None:
+    emp_df = synthesize_employees(raw_df, target_count=2000, seed=42)
+    hist_df = synthesize_history(emp_df, history_fraction=0.25, seed=42)
+
+    assert "FirstName" in EXTRA_OLTP_COLUMNS
+    assert "LastName" in EXTRA_OLTP_COLUMNS
+    assert (emp_df["FirstName"].astype(str).str.strip() != "").all()
+    assert (emp_df["LastName"].astype(str).str.strip() != "").all()
+
+    missing_name_col = emp_df.drop(columns=["LastName"])
+    with pytest.raises(AssertionError, match="Missing synthetic name columns"):
+        validate_synthesized_data(raw_df, missing_name_col, hist_df, min_employees=2000)
+
+    empty_name = emp_df.copy()
+    empty_name.loc[empty_name.index[0], "FirstName"] = "   "
+    with pytest.raises(AssertionError, match="FirstName"):
+        validate_synthesized_data(raw_df, empty_name, hist_df, min_employees=2000)
+
+
+def test_loader_employee_insert_includes_names(raw_df: pd.DataFrame) -> None:
+    emp_df = synthesize_employees(raw_df, target_count=1500, seed=42)
+
+    assert STAGING_EMPLOYEE_COLUMNS == IBM_COLUMNS + ("FirstName", "LastName")
+    assert len(STAGING_EMPLOYEE_COLUMNS) == 37
+    assert "FirstName" in STG_EMPLOYEES_INSERT_SQL
+    assert "LastName" in STG_EMPLOYEES_INSERT_SQL
+    assert STG_EMPLOYEES_INSERT_SQL.count("%s") == 37
+
+    tuples = _prepare_employee_tuples(emp_df.head(5))
+    assert len(tuples) == 5
+    assert len(tuples[0]) == 37
+    assert tuples[0][-2] == emp_df.iloc[0]["FirstName"]
+    assert tuples[0][-1] == emp_df.iloc[0]["LastName"]
+
+    with pytest.raises(ValueError, match="FirstName"):
+        _prepare_employee_tuples(emp_df.drop(columns=["FirstName"]))

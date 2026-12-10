@@ -335,6 +335,9 @@ def validate_synthesized_data(
     missing_ibm = [c for c in IBM_COLUMNS if c not in employees_df.columns]
     if missing_ibm:
         raise AssertionError(f"Missing IBM columns: {missing_ibm}")
+    missing_extra = [c for c in EXTRA_OLTP_COLUMNS if c not in employees_df.columns]
+    if missing_extra:
+        raise AssertionError(f"Missing synthetic name columns: {missing_extra}")
     missing_hist = [c for c in HISTORY_COLUMNS if c not in history_df.columns]
     if missing_hist:
         raise AssertionError(f"Missing history columns: {missing_hist}")
@@ -345,6 +348,9 @@ def validate_synthesized_data(
         raise AssertionError("Duplicate EmployeeNumber values detected.")
     if employees_df[list(IBM_COLUMNS) + list(EXTRA_OLTP_COLUMNS)].isna().any().any():
         raise AssertionError("Missing/NULL required values in employees_df.")
+    for name_col in EXTRA_OLTP_COLUMNS:
+        if (employees_df[name_col].astype(str).str.strip() == "").any():
+            raise AssertionError(f"Empty or whitespace-only values detected in {name_col}.")
     if history_df.isna().any().any():
         raise AssertionError("Missing/NULL required values in history_df.")
 
