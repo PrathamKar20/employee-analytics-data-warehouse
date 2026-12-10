@@ -30,3 +30,6 @@ Thumbs.db
 .vscode/
 .idea/
 *.log
+
+# Local execution log (kept on disk only, excluded from version control)
+/docs/PROJECT_EXECUTION_LOG.md
