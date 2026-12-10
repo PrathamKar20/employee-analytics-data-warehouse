@@ -1,0 +1,152 @@
+"""OLTP Performance Review manager."""
+
+from __future__ import annotations
+
+import logging
+from typing import Any
+
+import pandas as pd
+
+from src.entities.review import Review
+from src.managers.base_manager import BaseManager
+
+logger = logging.getLogger(__name__)
+
+_UPDATABLE_REVIEW_FIELDS: frozenset[str] = frozenset(
+    {
+        "project_id",
+        "review_date",
+        "performance_rating",
+        "job_satisfaction",
+        "work_life_balance",
+        "environment_satisfaction",
+        "reviewer_comments",
+    }
+)
+
+
+class ReviewManager(BaseManager):
+    """Data access manager for employee_oltp.Reviews."""
+
+    def submit_review(self, r: Review) -> int:
+        """Validate and insert a new performance review, returning review_id."""
+        r.validate()
+        sql = """
+        INSERT INTO Reviews (
+            employee_id, project_id, review_date, performance_rating,
+            job_satisfaction, work_life_balance, environment_satisfaction,
+            reviewer_comments
+        ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+        """
+        params = (
+            int(r.employee_id),
+            int(r.project_id) if r.project_id is not None else None,
+            r.review_date,
+            int(r.performance_rating),
+            int(r.job_satisfaction),
+            int(r.work_life_balance),
+            int(r.environment_satisfaction),
+            r.reviewer_comments,
+        )
+        review_id = self.execute_write(sql, params, schema="oltp")
+        logger.info("Submitted review_id=%d for employee_id=%d", review_id, r.employee_id)
+        return review_id
+
+    def get_review(self, review_id: int) -> dict[str, Any] | None:
+        """Fetch a single performance review by review_id."""
+        sql = """
+        SELECT
+            r.review_id, r.employee_id,
+            CONCAT(e.first_name, ' ', e.last_name) AS employee_name,
+            r.project_id, p.project_name, r.review_date,
+            r.performance_rating, r.job_satisfaction, r.work_life_balance,
+            r.environment_satisfaction, r.reviewer_comments
+        FROM Reviews r
+        INNER JOIN Employees e ON e.employee_id = r.employee_id
+        LEFT JOIN Projects p ON p.project_id = r.project_id
+        WHERE r.review_id = %s
+        """
+        return self.fetch_one(sql, (int(review_id),), schema="oltp")
+
+    def list_reviews(
+        self,
+        employee_id: int | None = None,
+        project_id: int | None = None,
+        limit: int = 100,
+        offset: int = 0,
+    ) -> pd.DataFrame:
+        """List reviews with optional employee_id and/or project_id filters."""
+        if limit <= 0 or offset < 0:
+            raise ValueError("limit must be positive and offset must be non-negative.")
+
+        cols = (
+            "review_id",
+            "employee_id",
+            "employee_name",
+            "project_id",
+            "project_name",
+            "review_date",
+            "performance_rating",
+            "job_satisfaction",
+            "work_life_balance",
+            "environment_satisfaction",
+            "reviewer_comments",
+        )
+        sql = """
+        SELECT
+            r.review_id, r.employee_id,
+            CONCAT(e.first_name, ' ', e.last_name) AS employee_name,
+            r.project_id, p.project_name, r.review_date,
+            r.performance_rating, r.job_satisfaction, r.work_life_balance,
+            r.environment_satisfaction, r.reviewer_comments
+        FROM Reviews r
+        INNER JOIN Employees e ON e.employee_id = r.employee_id
+        LEFT JOIN Projects p ON p.project_id = r.project_id
+        """
+        clauses: list[str] = []
+        params: list[Any] = []
+        if employee_id is not None:
+            clauses.append("r.employee_id = %s")
+            params.append(int(employee_id))
+        if project_id is not None:
+            clauses.append("r.project_id = %s")
+            params.append(int(project_id))
+        if clauses:
+            sql += " WHERE " + " AND ".join(clauses)
+        sql += " ORDER BY r.review_date DESC, r.review_id DESC LIMIT %s OFFSET %s"
+        params.extend([int(limit), int(offset)])
+        return self.fetch_df(sql, tuple(params), schema="oltp", columns=cols)
+
+    def update_review(self, review_id: int, **fields: Any) -> bool:
+        """Update permitted review attributes after full Review validation."""
+        if not fields:
+            return False
+        unknown = set(fields.keys()) - _UPDATABLE_REVIEW_FIELDS
+        if unknown:
+            raise ValueError(f"Unsupported review update field(s): {sorted(unknown)}")
+
+        existing = self.get_review(review_id)
+        if existing is None:
+            return False
+
+        merged = {
+            "employee_id": existing["employee_id"],
+            "project_id": fields.get("project_id", existing["project_id"]),
+            "review_date": fields.get("review_date", existing["review_date"]),
+            "performance_rating": fields.get("performance_rating", existing["performance_rating"]),
+            "job_satisfaction": fields.get("job_satisfaction", existing["job_satisfaction"]),
+            "work_life_balance": fields.get("work_life_balance", existing["work_life_balance"]),
+            "environment_satisfaction": fields.get(
+                "environment_satisfaction", existing["environment_satisfaction"]
+            ),
+            "reviewer_comments": fields.get("reviewer_comments", existing["reviewer_comments"]),
+        }
+        Review(review_id=int(review_id), **merged).validate()
+
+        set_clause = ", ".join(f"{col} = %s" for col in fields)
+        self.execute_write(
+            f"UPDATE Reviews SET {set_clause} WHERE review_id = %s",
+            (*fields.values(), int(review_id)),
+            schema="oltp",
+        )
+        return self.last_rowcount > 0

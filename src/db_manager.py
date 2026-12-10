@@ -148,6 +148,31 @@ class DatabaseConnection:
         finally:
             cursor.close()
 
+    @contextmanager
+    def transaction(self, schema: str = "oltp", dictionary: bool = True) -> Iterator[Any]:
+        """Execute multiple SQL statements atomically with commit/rollback and cursor cleanup."""
+        singleton = self.db
+        conn = singleton.get_connection(schema=schema)
+        cursor = conn.cursor(dictionary=dictionary)
+        try:
+            yield cursor
+            conn.commit()
+        except MySQLError as exc:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+            logger.error("Transaction failed on schema '%s': %s", schema, exc.msg)
+            raise DatabaseError(f"Transaction failed on schema '{schema}': {exc.msg}") from exc
+        except Exception:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+            raise
+        finally:
+            cursor.close()
+
     def execute_query(
         self,
         sql: str,

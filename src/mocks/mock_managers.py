@@ -1,0 +1,803 @@
+"""Demonstration mock managers for USE_MOCK=1 mode without a live MySQL DB.
+
+All returned records are clearly labeled as demonstration fixtures and never
+imitate live 100k-row warehouse outputs.
+"""
+
+from __future__ import annotations
+
+from datetime import date, timedelta
+from typing import Any
+
+import pandas as pd
+
+from src.entities.employee import Employee
+from src.entities.project import VALID_PROJECT_STATUSES, Project
+from src.entities.review import Review
+
+
+class _DemoStore:
+    """In-memory demonstration dataset shared across mock managers."""
+
+    def __init__(self) -> None:
+        self.departments: list[dict[str, Any]] = [
+            {"department_id": 1, "department_name": "Human Resources"},
+            {"department_id": 2, "department_name": "Research & Development"},
+            {"department_id": 3, "department_name": "Sales"},
+        ]
+        self._dept_map = {d["department_id"]: d["department_name"] for d in self.departments}
+
+        self.employees: list[dict[str, Any]] = [
+            {
+                "employee_id": 9001,
+                "first_name": "[DEMO] Alice",
+                "last_name": "Carter",
+                "age": 34,
+                "gender": "Female",
+                "marital_status": "Married",
+                "education": 4,
+                "job_role": "Research Scientist",
+                "job_level": 3,
+                "monthly_income": 9400.0,
+                "hire_date": date(2020, 3, 15),
+                "years_at_company": 5,
+                "attrition": "N",
+                "overtime": "N",
+                "department_id": 2,
+                "department_name": "Research & Development",
+                "manager_id": None,
+            },
+            {
+                "employee_id": 9002,
+                "first_name": "[DEMO] Brian",
+                "last_name": "Nguyen",
+                "age": 29,
+                "gender": "Male",
+                "marital_status": "Single",
+                "education": 3,
+                "job_role": "Sales Executive",
+                "job_level": 2,
+                "monthly_income": 6100.0,
+                "hire_date": date(2021, 7, 1),
+                "years_at_company": 4,
+                "attrition": "Y",
+                "overtime": "Y",
+                "department_id": 3,
+                "department_name": "Sales",
+                "manager_id": None,
+            },
+            {
+                "employee_id": 9003,
+                "first_name": "[DEMO] Clara",
+                "last_name": "Patel",
+                "age": 38,
+                "gender": "Female",
+                "marital_status": "Married",
+                "education": 4,
+                "job_role": "Human Resources",
+                "job_level": 2,
+                "monthly_income": 5200.0,
+                "hire_date": date(2022, 2, 10),
+                "years_at_company": 3,
+                "attrition": "N",
+                "overtime": "N",
+                "department_id": 1,
+                "department_name": "Human Resources",
+                "manager_id": None,
+            },
+            {
+                "employee_id": 9004,
+                "first_name": "[DEMO] David",
+                "last_name": "Kim",
+                "age": 41,
+                "gender": "Male",
+                "marital_status": "Divorced",
+                "education": 5,
+                "job_role": "Manager",
+                "job_level": 4,
+                "monthly_income": 15200.0,
+                "hire_date": date(2019, 5, 20),
+                "years_at_company": 6,
+                "attrition": "N",
+                "overtime": "Y",
+                "department_id": 2,
+                "department_name": "Research & Development",
+                "manager_id": None,
+            },
+        ]
+
+        self.scd_history: list[dict[str, Any]] = [
+            {
+                "employee_key": 1,
+                "employee_id": 9001,
+                "full_name": "[DEMO] Alice Carter",
+                "version_number": 1,
+                "department_id": 2,
+                "department_name": "Research & Development",
+                "job_role": "Laboratory Technician",
+                "job_level": 2,
+                "monthly_income": 6800.0,
+                "attrition": None,
+                "overtime": None,
+                "start_date": date(2020, 3, 15),
+                "end_date": date(2023, 6, 30),
+                "is_current": 0,
+                "snapshot_source_note": "[DEMO] Historical attrition & overtime unavailable in source (NULL)",
+            },
+            {
+                "employee_key": 2,
+                "employee_id": 9001,
+                "full_name": "[DEMO] Alice Carter",
+                "version_number": 2,
+                "department_id": 2,
+                "department_name": "Research & Development",
+                "job_role": "Research Scientist",
+                "job_level": 3,
+                "monthly_income": 9400.0,
+                "attrition": "N",
+                "overtime": "N",
+                "start_date": date(2023, 7, 1),
+                "end_date": date(9999, 12, 31),
+                "is_current": 1,
+                "snapshot_source_note": "[DEMO] Current active snapshot",
+            },
+            {
+                "employee_key": 3,
+                "employee_id": 9002,
+                "full_name": "[DEMO] Brian Nguyen",
+                "version_number": 1,
+                "department_id": 3,
+                "department_name": "Sales",
+                "job_role": "Sales Executive",
+                "job_level": 2,
+                "monthly_income": 6100.0,
+                "attrition": "Y",
+                "overtime": "Y",
+                "start_date": date(2021, 7, 1),
+                "end_date": date(9999, 12, 31),
+                "is_current": 1,
+                "snapshot_source_note": "[DEMO] Current active snapshot",
+            },
+            {
+                "employee_key": 4,
+                "employee_id": 9003,
+                "full_name": "[DEMO] Clara Patel",
+                "version_number": 1,
+                "department_id": 1,
+                "department_name": "Human Resources",
+                "job_role": "Human Resources",
+                "job_level": 2,
+                "monthly_income": 5200.0,
+                "attrition": "N",
+                "overtime": "N",
+                "start_date": date(2022, 2, 10),
+                "end_date": date(9999, 12, 31),
+                "is_current": 1,
+                "snapshot_source_note": "[DEMO] Current active snapshot",
+            },
+            {
+                "employee_key": 5,
+                "employee_id": 9004,
+                "full_name": "[DEMO] David Kim",
+                "version_number": 1,
+                "department_id": 2,
+                "department_name": "Research & Development",
+                "job_role": "Manager",
+                "job_level": 4,
+                "monthly_income": 15200.0,
+                "attrition": "N",
+                "overtime": "Y",
+                "start_date": date(2019, 5, 20),
+                "end_date": date(9999, 12, 31),
+                "is_current": 1,
+                "snapshot_source_note": "[DEMO] Current active snapshot",
+            },
+        ]
+
+        self.projects: list[dict[str, Any]] = [
+            {
+                "project_id": 901,
+                "project_name": "[DEMO] BioSensor Analytics",
+                "department_id": 2,
+                "department_name": "Research & Development",
+                "start_date": date(2023, 1, 15),
+                "end_date": None,
+                "status": "Active",
+                "budget": 250000.0,
+            },
+            {
+                "project_id": 902,
+                "project_name": "[DEMO] Enterprise CRM Pilot",
+                "department_id": 3,
+                "department_name": "Sales",
+                "start_date": date(2024, 3, 1),
+                "end_date": None,
+                "status": "Active",
+                "budget": 180000.0,
+            },
+            {
+                "project_id": 903,
+                "project_name": "[DEMO] HR Onboarding Revamp",
+                "department_id": 1,
+                "department_name": "Human Resources",
+                "start_date": date(2022, 6, 1),
+                "end_date": date(2024, 12, 31),
+                "status": "Completed",
+                "budget": 95000.0,
+            },
+        ]
+
+        self.assignments: list[dict[str, Any]] = [
+            {
+                "assignment_id": 1,
+                "employee_id": 9001,
+                "project_id": 901,
+                "role_on_project": "Project Contributor",
+                "allocation_pct": 75.0,
+                "assigned_date": date(2023, 2, 1),
+                "end_date": None,
+            },
+            {
+                "assignment_id": 2,
+                "employee_id": 9004,
+                "project_id": 901,
+                "role_on_project": "Project Lead",
+                "allocation_pct": 60.0,
+                "assigned_date": date(2023, 1, 20),
+                "end_date": None,
+            },
+            {
+                "assignment_id": 3,
+                "employee_id": 9002,
+                "project_id": 902,
+                "role_on_project": "Project Contributor",
+                "allocation_pct": 80.0,
+                "assigned_date": date(2024, 3, 15),
+                "end_date": None,
+            },
+        ]
+
+        self.reviews: list[dict[str, Any]] = [
+            {
+                "review_id": 1,
+                "employee_id": 9001,
+                "project_id": 901,
+                "review_date": date(2024, 11, 15),
+                "performance_rating": 5,
+                "job_satisfaction": 4,
+                "work_life_balance": 3,
+                "environment_satisfaction": 4,
+                "reviewer_comments": "[DEMO] Outstanding research delivery",
+            },
+            {
+                "review_id": 2,
+                "employee_id": 9002,
+                "project_id": 902,
+                "review_date": date(2024, 10, 20),
+                "performance_rating": 3,
+                "job_satisfaction": 2,
+                "work_life_balance": 2,
+                "environment_satisfaction": 3,
+                "reviewer_comments": "[DEMO] Solid quota attainment",
+            },
+            {
+                "review_id": 3,
+                "employee_id": 9003,
+                "project_id": None,
+                "review_date": date(2025, 4, 10),
+                "performance_rating": 4,
+                "job_satisfaction": 4,
+                "work_life_balance": 4,
+                "environment_satisfaction": 3,
+                "reviewer_comments": "[DEMO] Strong HR operations support",
+            },
+            {
+                "review_id": 4,
+                "employee_id": 9004,
+                "project_id": 901,
+                "review_date": date(2025, 8, 5),
+                "performance_rating": 4,
+                "job_satisfaction": 3,
+                "work_life_balance": 3,
+                "environment_satisfaction": 4,
+                "reviewer_comments": "[DEMO] Effective team leadership",
+            },
+        ]
+
+
+class MockEmployeeManager:
+    """In-memory demonstration counterpart of EmployeeManager."""
+
+    def __init__(self, store: _DemoStore | None = None) -> None:
+        self._store = store or _DemoStore()
+
+    def add_employee(self, emp: Employee, sync_dwh: bool = True) -> int:
+        emp.validate()
+        new_id = emp.employee_id or (max((e["employee_id"] for e in self._store.employees), default=9000) + 1)
+        dept_name = self._store._dept_map.get(int(emp.department_id), "Unknown")
+        rec = {
+            **emp.to_dict(),
+            "employee_id": new_id,
+            "department_name": dept_name,
+        }
+        self._store.employees.append(rec)
+        if sync_dwh:
+            next_key = max((h["employee_key"] for h in self._store.scd_history), default=0) + 1
+            self._store.scd_history.append(
+                {
+                    "employee_key": next_key,
+                    "employee_id": new_id,
+                    "full_name": emp.full_name,
+                    "version_number": 1,
+                    "department_id": int(emp.department_id),
+                    "department_name": dept_name,
+                    "job_role": emp.job_role,
+                    "job_level": int(emp.job_level),
+                    "monthly_income": float(emp.monthly_income),
+                    "attrition": emp.attrition,
+                    "overtime": emp.overtime,
+                    "start_date": emp.hire_date,
+                    "end_date": date(9999, 12, 31),
+                    "is_current": 1,
+                    "snapshot_source_note": "[DEMO] Current active snapshot",
+                }
+            )
+        return new_id
+
+    def get_employee(self, employee_id: int) -> dict[str, Any] | None:
+        for e in self._store.employees:
+            if e["employee_id"] == int(employee_id):
+                return dict(e)
+        return None
+
+    def list_employees(
+        self,
+        department_id: int | None = None,
+        limit: int = 100,
+        offset: int = 0,
+    ) -> pd.DataFrame:
+        rows = self._store.employees
+        if department_id is not None:
+            rows = [e for e in rows if e["department_id"] == int(department_id)]
+        sliced = rows[offset : offset + limit]
+        cols = [
+            "employee_id",
+            "first_name",
+            "last_name",
+            "department_id",
+            "department_name",
+            "job_role",
+            "job_level",
+            "monthly_income",
+            "hire_date",
+            "attrition",
+            "overtime",
+        ]
+        if not sliced:
+            return pd.DataFrame(columns=cols)
+        return pd.DataFrame(sliced)[cols]
+
+    def update_employee(self, employee_id: int, sync_dwh: bool = True, **fields: Any) -> bool:
+        emp = next((e for e in self._store.employees if e["employee_id"] == int(employee_id)), None)
+        if emp is None or not fields:
+            return False
+        for k, v in fields.items():
+            if k in emp:
+                emp[k] = v
+        if "department_id" in fields:
+            emp["department_name"] = self._store._dept_map.get(int(emp["department_id"]), "Unknown")
+        return True
+
+    def update_employee_department(
+        self,
+        employee_id: int,
+        new_department_id: int,
+        new_job_role: str | None = None,
+        new_salary: float | None = None,
+        new_job_level: int | None = None,
+        effective_date: date | str | None = None,
+    ) -> bool:
+        emp = next((e for e in self._store.employees if e["employee_id"] == int(employee_id)), None)
+        if emp is None:
+            return False
+        eff = (
+            date.fromisoformat(effective_date)
+            if isinstance(effective_date, str)
+            else (effective_date or date.today())
+        )
+        emp["department_id"] = int(new_department_id)
+        emp["department_name"] = self._store._dept_map.get(int(new_department_id), "Unknown")
+        if new_job_role is not None:
+            emp["job_role"] = new_job_role.strip()
+        if new_salary is not None:
+            emp["monthly_income"] = float(new_salary)
+        if new_job_level is not None:
+            emp["job_level"] = int(new_job_level)
+
+        versions = [h for h in self._store.scd_history if h["employee_id"] == int(employee_id)]
+        for h in versions:
+            if h["is_current"] == 1:
+                h["is_current"] = 0
+                h["attrition"] = None
+                h["overtime"] = None
+                h["end_date"] = max(h["start_date"], eff - timedelta(days=1))
+                h["snapshot_source_note"] = "[DEMO] Historical attrition & overtime unavailable in source (NULL)"
+        next_key = max((h["employee_key"] for h in self._store.scd_history), default=0) + 1
+        self._store.scd_history.append(
+            {
+                "employee_key": next_key,
+                "employee_id": int(employee_id),
+                "full_name": f"{emp['first_name']} {emp['last_name']}",
+                "version_number": len(versions) + 1,
+                "department_id": emp["department_id"],
+                "department_name": emp["department_name"],
+                "job_role": emp["job_role"],
+                "job_level": emp["job_level"],
+                "monthly_income": emp["monthly_income"],
+                "attrition": emp["attrition"],
+                "overtime": emp["overtime"],
+                "start_date": eff,
+                "end_date": date(9999, 12, 31),
+                "is_current": 1,
+                "snapshot_source_note": "[DEMO] Current active snapshot",
+            }
+        )
+        return True
+
+    def delete_employee(self, employee_id: int) -> bool:
+        before = len(self._store.employees)
+        self._store.employees = [e for e in self._store.employees if e["employee_id"] != int(employee_id)]
+        return len(self._store.employees) < before
+
+    def list_departments(self) -> list[dict[str, Any]]:
+        return [dict(d) for d in self._store.departments]
+
+    def get_employee_scd_history(self, employee_id: int) -> pd.DataFrame:
+        rows = [dict(h) for h in self._store.scd_history if h["employee_id"] == int(employee_id)]
+        rows.sort(key=lambda r: (r["start_date"], r["employee_key"]))
+        if not rows:
+            return pd.DataFrame(
+                columns=[
+                    "employee_key",
+                    "employee_id",
+                    "full_name",
+                    "version_number",
+                    "department_id",
+                    "department_name",
+                    "job_role",
+                    "job_level",
+                    "monthly_income",
+                    "attrition",
+                    "overtime",
+                    "start_date",
+                    "end_date",
+                    "is_current",
+                    "snapshot_source_note",
+                ]
+            )
+        return pd.DataFrame(rows)
+
+
+class MockProjectManager:
+    """In-memory demonstration counterpart of ProjectManager."""
+
+    def __init__(self, store: _DemoStore | None = None) -> None:
+        self._store = store or _DemoStore()
+
+    def create_project(self, p: Project) -> int:
+        p.validate()
+        new_id = p.project_id or (max((x["project_id"] for x in self._store.projects), default=900) + 1)
+        self._store.projects.append(
+            {
+                **p.to_dict(),
+                "project_id": new_id,
+                "department_name": self._store._dept_map.get(int(p.department_id), "Unknown"),
+            }
+        )
+        return new_id
+
+    def get_project(self, project_id: int) -> dict[str, Any] | None:
+        for p in self._store.projects:
+            if p["project_id"] == int(project_id):
+                return dict(p)
+        return None
+
+    def list_projects(
+        self,
+        department_id: int | None = None,
+        status: str | None = None,
+        limit: int = 100,
+        offset: int = 0,
+    ) -> pd.DataFrame:
+        rows = self._store.projects
+        if department_id is not None:
+            rows = [p for p in rows if p["department_id"] == int(department_id)]
+        if status is not None:
+            rows = [p for p in rows if p["status"] == status]
+        enriched = []
+        for p in rows[offset : offset + limit]:
+            assigned = len({a["employee_id"] for a in self._store.assignments if a["project_id"] == p["project_id"]})
+            enriched.append({**p, "assigned_count": assigned})
+        cols = [
+            "project_id",
+            "project_name",
+            "department_id",
+            "department_name",
+            "start_date",
+            "end_date",
+            "status",
+            "budget",
+            "assigned_count",
+        ]
+        if not enriched:
+            return pd.DataFrame(columns=cols)
+        return pd.DataFrame(enriched)[cols]
+
+    def update_project(self, project_id: int, **fields: Any) -> bool:
+        proj = next((p for p in self._store.projects if p["project_id"] == int(project_id)), None)
+        if proj is None or not fields:
+            return False
+        if "status" in fields and fields["status"] not in VALID_PROJECT_STATUSES:
+            raise ValueError(f"Invalid project status: {fields['status']!r}")
+        for k, v in fields.items():
+            if k in proj:
+                proj[k] = v
+        return True
+
+    def assign_employee(
+        self,
+        employee_id: int,
+        project_id: int,
+        role: str,
+        allocation_pct: float,
+        assigned_date: date | str | None = None,
+        end_date: date | str | None = None,
+    ) -> int:
+        if not (0 < float(allocation_pct) <= 100):
+            raise ValueError("allocation_pct must be in (0, 100].")
+        new_id = max((a["assignment_id"] for a in self._store.assignments), default=0) + 1
+        self._store.assignments.append(
+            {
+                "assignment_id": new_id,
+                "employee_id": int(employee_id),
+                "project_id": int(project_id),
+                "role_on_project": role,
+                "allocation_pct": float(allocation_pct),
+                "assigned_date": assigned_date or date.today(),
+                "end_date": end_date,
+            }
+        )
+        return new_id
+
+    def get_project_assignments(self, project_id: int, limit: int = 200) -> pd.DataFrame:
+        emp_map = {e["employee_id"]: e for e in self._store.employees}
+        rows = []
+        for a in self._store.assignments:
+            if a["project_id"] == int(project_id):
+                e = emp_map.get(a["employee_id"], {})
+                rows.append(
+                    {
+                        "assignment_id": a["assignment_id"],
+                        "employee_id": a["employee_id"],
+                        "full_name": f"{e.get('first_name', '')} {e.get('last_name', '')}".strip(),
+                        "job_role": e.get("job_role", ""),
+                        "role_on_project": a["role_on_project"],
+                        "allocation_pct": a["allocation_pct"],
+                        "assigned_date": a["assigned_date"],
+                        "end_date": a["end_date"],
+                    }
+                )
+        cols = [
+            "assignment_id",
+            "employee_id",
+            "full_name",
+            "job_role",
+            "role_on_project",
+            "allocation_pct",
+            "assigned_date",
+            "end_date",
+        ]
+        if not rows:
+            return pd.DataFrame(columns=cols)
+        return pd.DataFrame(rows[:limit])[cols]
+
+
+class MockReviewManager:
+    """In-memory demonstration counterpart of ReviewManager."""
+
+    def __init__(self, store: _DemoStore | None = None) -> None:
+        self._store = store or _DemoStore()
+
+    def submit_review(self, r: Review) -> int:
+        r.validate()
+        new_id = max((x["review_id"] for x in self._store.reviews), default=0) + 1
+        self._store.reviews.append({**r.to_dict(), "review_id": new_id})
+        return new_id
+
+    def get_review(self, review_id: int) -> dict[str, Any] | None:
+        for r in self._store.reviews:
+            if r["review_id"] == int(review_id):
+                return dict(r)
+        return None
+
+    def list_reviews(
+        self,
+        employee_id: int | None = None,
+        project_id: int | None = None,
+        limit: int = 100,
+        offset: int = 0,
+    ) -> pd.DataFrame:
+        rows = self._store.reviews
+        if employee_id is not None:
+            rows = [r for r in rows if r["employee_id"] == int(employee_id)]
+        if project_id is not None:
+            rows = [r for r in rows if r["project_id"] == int(project_id)]
+        emp_map = {e["employee_id"]: f"{e['first_name']} {e['last_name']}" for e in self._store.employees}
+        proj_map = {p["project_id"]: p["project_name"] for p in self._store.projects}
+        enriched = [
+            {
+                **r,
+                "employee_name": emp_map.get(r["employee_id"], "[DEMO] Unknown"),
+                "project_name": proj_map.get(r["project_id"]) if r["project_id"] is not None else None,
+            }
+            for r in rows[offset : offset + limit]
+        ]
+        cols = [
+            "review_id",
+            "employee_id",
+            "employee_name",
+            "project_id",
+            "project_name",
+            "review_date",
+            "performance_rating",
+            "job_satisfaction",
+            "work_life_balance",
+            "environment_satisfaction",
+            "reviewer_comments",
+        ]
+        if not enriched:
+            return pd.DataFrame(columns=cols)
+        return pd.DataFrame(enriched)[cols]
+
+    def update_review(self, review_id: int, **fields: Any) -> bool:
+        rev = next((r for r in self._store.reviews if r["review_id"] == int(review_id)), None)
+        if rev is None or not fields:
+            return False
+        merged = {**rev, **fields}
+        Review(**merged).validate()
+        rev.update(fields)
+        return True
+
+
+class MockAnalyticsManager:
+    """In-memory demonstration counterpart of AnalyticsManager."""
+
+    def __init__(self, store: _DemoStore | None = None) -> None:
+        self._store = store or _DemoStore()
+
+    def kpi_summary(self) -> dict[str, Any]:
+        total_emp = len(self._store.employees)
+        attr_cnt = sum(1 for e in self._store.employees if e["attrition"] == "Y")
+        total_rev = len(self._store.reviews)
+        avg_rating = (
+            round(sum(r["performance_rating"] for r in self._store.reviews) / total_rev, 4)
+            if total_rev
+            else 0.0
+        )
+        active_proj = sum(1 for p in self._store.projects if p["status"] == "Active")
+        return {
+            "total_employees": total_emp,
+            "total_reviews": total_rev,
+            "avg_rating": avg_rating,
+            "attrition_count": attr_cnt,
+            "attrition_rate": round(100.0 * attr_cnt / total_emp, 2) if total_emp else 0.0,
+            "active_projects": active_proj,
+        }
+
+    def yoy_performance_trend(self, department: str | None = None) -> pd.DataFrame:
+        emp_dept = {e["employee_id"]: e["department_name"] for e in self._store.employees}
+        rows = []
+        for r in self._store.reviews:
+            dname = emp_dept.get(r["employee_id"], "Unknown")
+            if department and dname != department:
+                continue
+            rows.append(
+                {
+                    "year": r["review_date"].year,
+                    "department_name": dname,
+                    "performance_rating": r["performance_rating"],
+                }
+            )
+        cols = ["year", "department_name", "review_count", "avg_rating", "prev_year_avg_rating", "yoy_rating_delta"]
+        if not rows:
+            return pd.DataFrame(columns=cols)
+        df = (
+            pd.DataFrame(rows)
+            .groupby(["year", "department_name"], as_index=False)
+            .agg(review_count=("performance_rating", "count"), avg_rating=("performance_rating", "mean"))
+            .sort_values(["department_name", "year"])
+        )
+        df["avg_rating"] = df["avg_rating"].round(4)
+        df["prev_year_avg_rating"] = df.groupby("department_name")["avg_rating"].shift(1)
+        df["yoy_rating_delta"] = (df["avg_rating"] - df["prev_year_avg_rating"]).round(4)
+        return df.sort_values(["year", "department_name"]).reset_index(drop=True)
+
+    def top_performers_by_department(self, top_n: int = 3) -> pd.DataFrame:
+        if int(top_n) <= 0:
+            raise ValueError("top_n must be a positive integer.")
+        emp_map = {e["employee_id"]: e for e in self._store.employees}
+        rows = [
+            {
+                "department_name": emp_map[r["employee_id"]]["department_name"],
+                "employee_id": r["employee_id"],
+                "full_name": f"{emp_map[r['employee_id']]['first_name']} {emp_map[r['employee_id']]['last_name']}",
+                "performance_rating": r["performance_rating"],
+            }
+            for r in self._store.reviews
+            if r["employee_id"] in emp_map
+        ]
+        cols = ["department_name", "employee_id", "full_name", "review_count", "avg_rating", "rank_in_dept"]
+        if not rows:
+            return pd.DataFrame(columns=cols)
+        df = (
+            pd.DataFrame(rows)
+            .groupby(["department_name", "employee_id", "full_name"], as_index=False)
+            .agg(review_count=("performance_rating", "count"), avg_rating=("performance_rating", "mean"))
+        )
+        df["avg_rating"] = df["avg_rating"].round(4)
+        df["rank_in_dept"] = df.groupby("department_name")["avg_rating"].rank(method="dense", ascending=False).astype(int)
+        df = df[df["rank_in_dept"] <= int(top_n)].sort_values(
+            ["department_name", "rank_in_dept", "review_count", "full_name"], ascending=[True, True, False, True]
+        )
+        return df.reset_index(drop=True)
+
+    def attrition_risk_by_department(self) -> pd.DataFrame:
+        emp_df = pd.DataFrame(self._store.employees)
+        rev_df = pd.DataFrame(self._store.reviews).merge(
+            emp_df[["employee_id", "department_name"]], on="employee_id", how="left"
+        )
+        emp_agg = emp_df.groupby("department_name", as_index=False).agg(
+            headcount=("employee_id", "count"),
+            attrition_count=("attrition", lambda s: int((s == "Y").sum())),
+            overtime_count=("overtime", lambda s: int((s == "Y").sum())),
+        )
+        emp_agg["attrition_rate"] = (100.0 * emp_agg["attrition_count"] / emp_agg["headcount"]).round(2)
+        emp_agg["overtime_pct"] = (100.0 * emp_agg["overtime_count"] / emp_agg["headcount"]).round(2)
+        sat_agg = rev_df.groupby("department_name", as_index=False).agg(
+            avg_satisfaction=("job_satisfaction", "mean"),
+            avg_work_life_balance=("work_life_balance", "mean"),
+            avg_environment_satisfaction=("environment_satisfaction", "mean"),
+        )
+        merged = emp_agg.merge(sat_agg, on="department_name", how="left").sort_values(
+            ["attrition_rate", "department_name"], ascending=[False, True]
+        )
+        return merged.reset_index(drop=True)
+
+    def project_bottlenecks(self) -> pd.DataFrame:
+        rows = []
+        for idx, p in enumerate(self._store.projects, start=1):
+            assigns = [a for a in self._store.assignments if a["project_id"] == p["project_id"]]
+            revs = [r for r in self._store.reviews if r["project_id"] == p["project_id"]]
+            assigned_cnt = len({a["employee_id"] for a in assigns})
+            avg_alloc = round(sum(a["allocation_pct"] for a in assigns) / len(assigns), 2) if assigns else None
+            rev_cnt = len(revs)
+            avg_rat = round(sum(r["performance_rating"] for r in revs) / rev_cnt, 4) if rev_cnt else None
+            cov = round(100.0 * rev_cnt / assigned_cnt, 2) if assigned_cnt else None
+            rows.append(
+                {
+                    "project_id": p["project_id"],
+                    "project_name": p["project_name"],
+                    "status": p["status"],
+                    "assigned_count": assigned_cnt,
+                    "avg_allocation_pct": avg_alloc,
+                    "review_count": rev_cnt,
+                    "avg_rating": avg_rat,
+                    "review_coverage_pct": cov,
+                    "workload_rank": idx,
+                    "bottleneck_indicator": "[DEMO] High Avg Allocation" if (avg_alloc or 0) >= 64 else "[DEMO] Normal",
+                }
+            )
+        return pd.DataFrame(rows)
+
+    def employee_scd_history(self, employee_id: int) -> pd.DataFrame:
+        return MockEmployeeManager(self._store).get_employee_scd_history(employee_id)
