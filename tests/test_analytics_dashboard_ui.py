@@ -103,7 +103,14 @@ def test_analytics_dashboard_large_tied_rank_pagination_and_cache_refresh(
     )
 
     mock_ana = MagicMock(wraps=MockAnalyticsManager())
-    mock_ana.top_performers_by_department.return_value = tied_rows
+    mock_ana.top_performers_summary.return_value = {"total_rows": 120, "rank_counts": {1: 120}}
+    mock_ana.top_performers_by_department.side_effect = (
+        lambda top_n=3, department=None, limit=None, offset=0: (
+            tied_rows.iloc[offset : offset + limit].reset_index(drop=True)
+            if limit is not None
+            else tied_rows
+        )
+    )
 
     mock_emp = MockEmployeeManager()
     cached_state = shell.AppShellState(
@@ -145,17 +152,29 @@ def test_analytics_dashboard_large_tied_rank_pagination_and_cache_refresh(
     assert len(top_perf_page1) == 25
     assert int(top_perf_page1.iloc[0]["employee_id"]) == 1000
 
-    # Advancing page uses cached DataFrame (call_count remains 1!)
+    # Advancing page fetches ONLY offset=25 via DB-side pagination (page 1 stays cached!)
     at.button(key="dash_top_next").click().run()
     assert not at.exception
-    assert mock_ana.top_performers_by_department.call_count == 1
+    assert mock_ana.top_performers_summary.call_count == 1
+    assert mock_ana.top_performers_by_department.call_count == 2
+    assert mock_ana.top_performers_by_department.call_args.kwargs == {
+        "top_n": 3,
+        "department": None,
+        "limit": 25,
+        "offset": 25,
+    }
     assert int(at.dataframe[1].value.iloc[0]["employee_id"]) == 1025
+
+    # Returning to page 1 hits the cached page (no extra query!)
+    at.button(key="dash_top_prev").click().run()
+    assert not at.exception
+    assert mock_ana.top_performers_by_department.call_count == 2
 
     # Clicking Refresh Analytics Data clears @st.cache_data and re-queries managers
     at.button(key="analytics_refresh_btn").click().run()
     assert not at.exception
     assert mock_ana.kpi_summary.call_count == 2
-    assert mock_ana.top_performers_by_department.call_count == 2
+    assert mock_ana.top_performers_by_department.call_count == 3
 
 
 def test_analytics_dashboard_handles_empty_and_null_results_gracefully(
@@ -174,6 +193,7 @@ def test_analytics_dashboard_handles_empty_and_null_results_gracefully(
     empty_ana.yoy_performance_trend.return_value = pd.DataFrame(
         columns=["year", "department_name", "review_count", "avg_rating", "prev_year_avg_rating", "yoy_rating_delta"]
     )
+    empty_ana.top_performers_summary.return_value = {"total_rows": 0, "rank_counts": {}}
     empty_ana.top_performers_by_department.return_value = pd.DataFrame(
         columns=["department_name", "employee_id", "full_name", "review_count", "avg_rating", "rank_in_dept"]
     )

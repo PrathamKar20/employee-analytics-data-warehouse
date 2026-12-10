@@ -62,14 +62,25 @@ class AnalyticsManager(BaseManager):
         sql += " ORDER BY year ASC, department_name ASC"
         return self.fetch_df(sql, params, schema="dwh", columns=cols)
 
-    def top_performers_by_department(self, top_n: int = 3) -> pd.DataFrame:
+    def top_performers_by_department(
+        self,
+        top_n: int = 3,
+        department: str | None = None,
+        limit: int | None = None,
+        offset: int = 0,
+    ) -> pd.DataFrame:
         """Return top-ranked employees per department via DENSE_RANK().
 
         ``top_n`` filters on rank position (``rank_in_dept <= top_n``), so ties at
         a given rating rank are preserved and may yield more than ``top_n`` rows.
+        Optional ``department``, ``limit``, and ``offset`` enable DB-side pagination.
         """
         if int(top_n) <= 0:
             raise ValueError("top_n must be a positive integer.")
+        if limit is not None and int(limit) <= 0:
+            raise ValueError("limit must be a positive integer.")
+        if int(offset) < 0:
+            raise ValueError("offset must be non-negative.")
 
         cols = (
             "department_name",
@@ -84,10 +95,44 @@ class AnalyticsManager(BaseManager):
                review_count, avg_rating, rank_in_dept
         FROM vw_top_performers_by_department
         WHERE rank_in_dept <= %s
+        """
+        params: list[Any] = [int(top_n)]
+        if department is not None and str(department).strip():
+            sql += " AND department_name = %s"
+            params.append(str(department).strip())
+        sql += """
         ORDER BY department_name ASC, rank_in_dept ASC,
                  review_count DESC, full_name ASC, employee_id ASC
         """
-        return self.fetch_df(sql, (int(top_n),), schema="dwh", columns=cols)
+        if limit is not None:
+            sql += " LIMIT %s OFFSET %s"
+            params.extend([int(limit), int(offset)])
+        return self.fetch_df(sql, tuple(params), schema="dwh", columns=cols)
+
+    def top_performers_summary(
+        self,
+        top_n: int = 3,
+        department: str | None = None,
+    ) -> dict[str, Any]:
+        """Return total ranked rows and per-rank tie counts for ``rank_in_dept <= top_n``."""
+        if int(top_n) <= 0:
+            raise ValueError("top_n must be a positive integer.")
+        sql = """
+        SELECT rank_in_dept, COUNT(*) AS row_count
+        FROM vw_top_performers_by_department
+        WHERE rank_in_dept <= %s
+        """
+        params: list[Any] = [int(top_n)]
+        if department is not None and str(department).strip():
+            sql += " AND department_name = %s"
+            params.append(str(department).strip())
+        sql += " GROUP BY rank_in_dept ORDER BY rank_in_dept ASC"
+        rows = self.fetch_all(sql, tuple(params), schema="dwh")
+        rank_counts = {int(r["rank_in_dept"]): int(r["row_count"]) for r in rows}
+        return {
+            "total_rows": sum(rank_counts.values()),
+            "rank_counts": rank_counts,
+        }
 
     def attrition_risk_by_department(self) -> pd.DataFrame:
         """Return observed department attrition, overtime, and satisfaction metrics.

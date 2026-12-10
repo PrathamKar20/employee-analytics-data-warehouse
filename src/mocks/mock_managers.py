@@ -905,9 +905,19 @@ class MockAnalyticsManager:
         df["yoy_rating_delta"] = (df["avg_rating"] - df["prev_year_avg_rating"]).round(4)
         return df.sort_values(["year", "department_name"]).reset_index(drop=True)
 
-    def top_performers_by_department(self, top_n: int = 3) -> pd.DataFrame:
+    def top_performers_by_department(
+        self,
+        top_n: int = 3,
+        department: str | None = None,
+        limit: int | None = None,
+        offset: int = 0,
+    ) -> pd.DataFrame:
         if int(top_n) <= 0:
             raise ValueError("top_n must be a positive integer.")
+        if limit is not None and int(limit) <= 0:
+            raise ValueError("limit must be a positive integer.")
+        if int(offset) < 0:
+            raise ValueError("offset must be non-negative.")
         emp_map = {e["employee_id"]: e for e in self._store.employees}
         rows = [
             {
@@ -929,10 +939,28 @@ class MockAnalyticsManager:
         )
         df["avg_rating"] = df["avg_rating"].round(4)
         df["rank_in_dept"] = df.groupby("department_name")["avg_rating"].rank(method="dense", ascending=False).astype(int)
-        df = df[df["rank_in_dept"] <= int(top_n)].sort_values(
-            ["department_name", "rank_in_dept", "review_count", "full_name"], ascending=[True, True, False, True]
-        )
-        return df.reset_index(drop=True)
+        df = df[df["rank_in_dept"] <= int(top_n)]
+        if department is not None and str(department).strip():
+            df = df[df["department_name"] == str(department).strip()]
+        df = df.sort_values(
+            ["department_name", "rank_in_dept", "review_count", "full_name", "employee_id"],
+            ascending=[True, True, False, True, True],
+        ).reset_index(drop=True)
+        if limit is not None:
+            return df.iloc[int(offset) : int(offset) + int(limit)].reset_index(drop=True)
+        return df
+
+    def top_performers_summary(
+        self,
+        top_n: int = 3,
+        department: str | None = None,
+    ) -> dict[str, Any]:
+        full = self.top_performers_by_department(top_n=top_n, department=department)
+        if full.empty:
+            return {"total_rows": 0, "rank_counts": {}}
+        vc = full["rank_in_dept"].value_counts().sort_index()
+        rank_counts = {int(k): int(v) for k, v in vc.items()}
+        return {"total_rows": sum(rank_counts.values()), "rank_counts": rank_counts}
 
     def attrition_risk_by_department(self) -> pd.DataFrame:
         cols = [

@@ -7,9 +7,10 @@ re-open database connections on every rerun or duplicate factory/config logic.
 
 from __future__ import annotations
 
+import itertools
 import os
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Sequence
 
@@ -29,6 +30,7 @@ APP_SUBTITLE = (
     "Type 2 Star Schema Data Warehouse (OLAP)."
 )
 SESSION_STATE_KEY = "app_shell_state"
+_STATE_GENERATION = itertools.count(1)
 
 
 @dataclass
@@ -46,6 +48,7 @@ class AppShellState:
     config_summary: dict[str, Any] | None = None
     error_title: str | None = None
     error_detail: str | None = None
+    generation: int = field(default_factory=lambda: next(_STATE_GENERATION))
 
     @property
     def is_ready(self) -> bool:
@@ -245,7 +248,8 @@ def render_sidebar_status(state: AppShellState) -> None:
             st.markdown('<span class="mode-badge-error">Database Unavailable</span>', unsafe_allow_html=True)
             st.caption(state.error_title or "Database initialization failed.")
 
-        if st.button("Refresh Connection", use_container_width=True, key="sidebar_refresh_conn"):
+        btn_label = "Reset Demo Session" if state.use_mock else "Refresh Connection"
+        if st.button(btn_label, use_container_width=True, key="sidebar_refresh_conn"):
             if not state.use_mock:
                 DatabaseConnection.reset_instance()
             initialize_app_state(force_reload=True)
