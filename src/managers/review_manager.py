@@ -7,6 +7,7 @@ from typing import Any
 
 import pandas as pd
 
+from src.entities._helpers import validate_review_dates
 from src.entities.review import Review
 from src.managers.base_manager import BaseManager
 
@@ -29,8 +30,15 @@ class ReviewManager(BaseManager):
     """Data access manager for employee_oltp.Reviews."""
 
     def submit_review(self, r: Review) -> int:
-        """Validate and insert a new performance review, returning review_id."""
+        """Validate ratings and dates against employee hire_date & Dim_Date, then insert."""
         r.validate()
+        emp = self.fetch_one(
+            "SELECT employee_id, hire_date FROM Employees WHERE employee_id = %s",
+            (int(r.employee_id),),
+            schema="oltp",
+        )
+        validate_review_dates(emp, r.review_date)
+
         sql = """
         INSERT INTO Reviews (
             employee_id, project_id, review_date, performance_rating,
@@ -141,12 +149,22 @@ class ReviewManager(BaseManager):
             ),
             "reviewer_comments": fields.get("reviewer_comments", existing["reviewer_comments"]),
         }
-        Review(review_id=int(review_id), **merged).validate()
+        validated_rev = Review(review_id=int(review_id), **merged)
+        emp = self.fetch_one(
+            "SELECT employee_id, hire_date FROM Employees WHERE employee_id = %s",
+            (int(existing["employee_id"]),),
+            schema="oltp",
+        )
+        validate_review_dates(emp, validated_rev.review_date)
 
-        set_clause = ", ".join(f"{col} = %s" for col in fields)
+        update_params = dict(fields)
+        if "review_date" in update_params:
+            update_params["review_date"] = validated_rev.review_date
+
+        set_clause = ", ".join(f"{col} = %s" for col in update_params)
         self.execute_write(
             f"UPDATE Reviews SET {set_clause} WHERE review_id = %s",
-            (*fields.values(), int(review_id)),
+            (*update_params.values(), int(review_id)),
             schema="oltp",
         )
         return self.last_rowcount > 0

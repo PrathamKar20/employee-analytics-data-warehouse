@@ -173,7 +173,9 @@ def test_project_and_review_manager_validation_and_queries() -> None:
         pid = proj_mgr.create_project(Project("New Project", 2, "2025-01-01", budget=50000.0))
         assert pid == 19
 
-    with patch.object(db, "execute_write", return_value=100001):
+    with patch.object(
+        db, "execute_query", return_value=[{"employee_id": 1, "hire_date": date(2020, 1, 1)}]
+    ), patch.object(db, "execute_write", return_value=100001):
         rid = rev_mgr.submit_review(Review(1, "2025-10-01", 4, 3, 3, 4))
         assert rid == 100001
 

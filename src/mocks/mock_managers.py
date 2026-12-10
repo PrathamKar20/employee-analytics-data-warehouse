@@ -11,6 +11,11 @@ from typing import Any
 
 import pandas as pd
 
+from src.entities._helpers import (
+    validate_assignment_inputs,
+    validate_assignment_rules,
+    validate_review_dates,
+)
 from src.entities.employee import Employee
 from src.entities.project import VALID_PROJECT_STATUSES, Project
 from src.entities.review import Review
@@ -553,18 +558,38 @@ class MockProjectManager:
         assigned_date: date | str | None = None,
         end_date: date | str | None = None,
     ) -> int:
-        if not (0 < float(allocation_pct) <= 100):
-            raise ValueError("allocation_pct must be in (0, 100].")
+        start, end = validate_assignment_inputs(
+            employee_id=employee_id,
+            project_id=project_id,
+            role=role,
+            allocation_pct=allocation_pct,
+            assigned_date=assigned_date,
+            end_date=end_date,
+        )
+        emp = next((e for e in self._store.employees if e["employee_id"] == int(employee_id)), None)
+        proj = next((p for p in self._store.projects if p["project_id"] == int(project_id)), None)
+        existing = [
+            a
+            for a in self._store.assignments
+            if a["employee_id"] == int(employee_id) and a["project_id"] == int(project_id)
+        ]
+        validate_assignment_rules(
+            employee=emp,
+            project=proj,
+            assigned_date=start,
+            end_date=end,
+            existing_assignments=existing,
+        )
         new_id = max((a["assignment_id"] for a in self._store.assignments), default=0) + 1
         self._store.assignments.append(
             {
                 "assignment_id": new_id,
                 "employee_id": int(employee_id),
                 "project_id": int(project_id),
-                "role_on_project": role,
+                "role_on_project": str(role).strip(),
                 "allocation_pct": float(allocation_pct),
-                "assigned_date": assigned_date or date.today(),
-                "end_date": end_date,
+                "assigned_date": start,
+                "end_date": end,
             }
         )
         return new_id
@@ -610,6 +635,8 @@ class MockReviewManager:
 
     def submit_review(self, r: Review) -> int:
         r.validate()
+        emp = next((e for e in self._store.employees if e["employee_id"] == int(r.employee_id)), None)
+        validate_review_dates(emp, r.review_date)
         new_id = max((x["review_id"] for x in self._store.reviews), default=0) + 1
         self._store.reviews.append({**r.to_dict(), "review_id": new_id})
         return new_id
@@ -663,9 +690,25 @@ class MockReviewManager:
         rev = next((r for r in self._store.reviews if r["review_id"] == int(review_id)), None)
         if rev is None or not fields:
             return False
+        allowed = {
+            "project_id",
+            "review_date",
+            "performance_rating",
+            "job_satisfaction",
+            "work_life_balance",
+            "environment_satisfaction",
+            "reviewer_comments",
+        }
+        unknown = set(fields.keys()) - allowed
+        if unknown:
+            raise ValueError(f"Unsupported review update field(s): {sorted(unknown)}")
         merged = {**rev, **fields}
-        Review(**merged).validate()
+        validated = Review(**merged)
+        emp = next((e for e in self._store.employees if e["employee_id"] == int(rev["employee_id"])), None)
+        validate_review_dates(emp, validated.review_date)
         rev.update(fields)
+        if "review_date" in fields:
+            rev["review_date"] = validated.review_date
         return True
 
 

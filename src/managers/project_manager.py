@@ -8,7 +8,10 @@ from typing import Any
 
 import pandas as pd
 
-from src.entities._helpers import coerce_date
+from src.entities._helpers import (
+    validate_assignment_inputs,
+    validate_assignment_rules,
+)
 from src.entities.project import VALID_PROJECT_STATUSES, Project
 from src.managers.base_manager import BaseManager
 
@@ -146,29 +149,65 @@ class ProjectManager(BaseManager):
         assigned_date: date | str | None = None,
         end_date: date | str | None = None,
     ) -> int:
-        """Assign an employee to an existing project with validated allocation."""
-        if int(employee_id) <= 0 or int(project_id) <= 0:
-            raise ValueError("employee_id and project_id must be positive integers.")
-        if not role or not str(role).strip():
-            raise ValueError("role cannot be empty.")
-        if not (0 < float(allocation_pct) <= 100):
-            raise ValueError(f"allocation_pct must be in (0, 100], got {allocation_pct}.")
+        """Assign an employee to a project with status, date-window, and overlap validation.
 
-        start = coerce_date(assigned_date, "assigned_date") if assigned_date else date.today()
-        end = coerce_date(end_date, "end_date") if end_date is not None else None
-        if end is not None and end < start:
-            raise ValueError("end_date cannot be earlier than assigned_date.")
-
-        sql = """
-        INSERT INTO Assignments (
-            employee_id, project_id, role_on_project, allocation_pct, assigned_date, end_date
-        ) VALUES (%s, %s, %s, %s, %s, %s)
+        Concurrency note: Locks the target Employees row and existing Assignments
+        for (employee_id, project_id) using ``SELECT ... FOR UPDATE`` inside a
+        single OLTP transaction. Because MySQL 8.0 has no cross-row exclusion
+        constraint on Assignments, concurrent callers bypassing this manager are
+        not constrained at the DDL level.
         """
-        return self.execute_write(
-            sql,
-            (int(employee_id), int(project_id), str(role).strip(), float(allocation_pct), start, end),
-            schema="oltp",
+        start, end = validate_assignment_inputs(
+            employee_id=employee_id,
+            project_id=project_id,
+            role=role,
+            allocation_pct=allocation_pct,
+            assigned_date=assigned_date,
+            end_date=end_date,
         )
+
+        with self.transaction(schema="oltp", dictionary=True) as cur:
+            cur.execute(
+                "SELECT employee_id, hire_date FROM Employees WHERE employee_id = %s FOR UPDATE",
+                (int(employee_id),),
+            )
+            emp_row = cur.fetchone()
+
+            cur.execute(
+                "SELECT project_id, start_date, end_date, status FROM Projects WHERE project_id = %s",
+                (int(project_id),),
+            )
+            proj_row = cur.fetchone()
+
+            cur.execute(
+                """
+                SELECT assignment_id, assigned_date, end_date
+                FROM Assignments
+                WHERE employee_id = %s AND project_id = %s
+                FOR UPDATE
+                """,
+                (int(employee_id), int(project_id)),
+            )
+            existing_rows = cur.fetchall()
+
+            validate_assignment_rules(
+                employee=emp_row,
+                project=proj_row,
+                assigned_date=start,
+                end_date=end,
+                existing_assignments=existing_rows,
+            )
+
+            cur.execute(
+                """
+                INSERT INTO Assignments (
+                    employee_id, project_id, role_on_project,
+                    allocation_pct, assigned_date, end_date
+                ) VALUES (%s, %s, %s, %s, %s, %s)
+                """,
+                (int(employee_id), int(project_id), str(role).strip(), float(allocation_pct), start, end),
+            )
+            return int(cur.lastrowid or 0)
 
     def get_project_assignments(self, project_id: int, limit: int = 200) -> pd.DataFrame:
         """Return employee assignments and allocation percentages for a project."""
