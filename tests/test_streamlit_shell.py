@@ -164,18 +164,19 @@ def test_shell_handles_config_and_connection_errors_gracefully(monkeypatch: pyte
 
 
 @pytest.mark.parametrize(
-    ("page_rel_path", "expected_heading"),
+    ("page_rel_path", "expected_heading", "expected_marker"),
     [
-        ("pages/1_Employee_Management.py", "Employee Management"),
-        ("pages/2_Project_Management.py", "Project Management"),
-        ("pages/3_Performance_Reviews.py", "Performance Reviews"),
-        ("pages/4_Analytics_Dashboard.py", "Analytics Dashboard"),
+        ("pages/1_Employee_Management.py", "Employee Management", "Directory & Search"),
+        ("pages/2_Project_Management.py", "Project Management", "placeholder"),
+        ("pages/3_Performance_Reviews.py", "Performance Reviews", "placeholder"),
+        ("pages/4_Analytics_Dashboard.py", "Analytics Dashboard", "placeholder"),
     ],
 )
 def test_multipage_navigation_to_placeholders_in_mock_mode(
     monkeypatch: pytest.MonkeyPatch,
     page_rel_path: str,
     expected_heading: str,
+    expected_marker: str,
 ) -> None:
     """Switching from the shell entrypoint to every page in app/pages/ renders cleanly in mock mode."""
     monkeypatch.setattr(shell, "should_use_mock", lambda: True)
@@ -190,7 +191,7 @@ def test_multipage_navigation_to_placeholders_in_mock_mode(
     rendered = _all_rendered_text(at)
     assert expected_heading in rendered
     assert "[DEMO] Mock Mode" in rendered
-    assert "placeholder" in rendered.lower()
+    assert expected_marker.lower() in rendered.lower()
 
 
 def test_live_real_mode_home_page_initializes_against_local_mysql(monkeypatch: pytest.MonkeyPatch) -> None:

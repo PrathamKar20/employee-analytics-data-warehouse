@@ -19,6 +19,7 @@ from src.entities._helpers import (
 from src.entities.employee import Employee
 from src.entities.project import VALID_PROJECT_STATUSES, Project
 from src.entities.review import Review
+from src.managers.employee_manager import DepartmentChangeResult
 
 
 class _DemoStore:
@@ -318,6 +319,12 @@ class MockEmployeeManager:
 
     def add_employee(self, emp: Employee, sync_dwh: bool = True) -> int:
         emp.validate()
+        if emp.employee_id is not None and any(
+            e["employee_id"] == int(emp.employee_id) for e in self._store.employees
+        ):
+            raise ValueError(f"Employee ID {emp.employee_id} already exists.")
+        if int(emp.department_id) not in self._store._dept_map:
+            raise ValueError(f"Unknown department_id {emp.department_id}.")
         new_id = emp.employee_id or (max((e["employee_id"] for e in self._store.employees), default=9000) + 1)
         dept_name = self._store._dept_map.get(int(emp.department_id), "Unknown")
         rec = {
@@ -360,10 +367,27 @@ class MockEmployeeManager:
         department_id: int | None = None,
         limit: int = 100,
         offset: int = 0,
+        search: str | None = None,
     ) -> pd.DataFrame:
+        if limit <= 0 or offset < 0:
+            raise ValueError("limit must be positive and offset must be non-negative.")
         rows = self._store.employees
         if department_id is not None:
             rows = [e for e in rows if e["department_id"] == int(department_id)]
+        search_term = str(search).strip() if search is not None else ""
+        if search_term:
+            if search_term.isdigit():
+                rows = [e for e in rows if e["employee_id"] == int(search_term)]
+            else:
+                needle = search_term.lower()
+                rows = [
+                    e
+                    for e in rows
+                    if needle in e["first_name"].lower()
+                    or needle in e["last_name"].lower()
+                    or needle in f"{e['first_name']} {e['last_name']}".lower()
+                ]
+        rows = sorted(rows, key=lambda e: e["employee_id"])
         sliced = rows[offset : offset + limit]
         cols = [
             "employee_id",
@@ -386,11 +410,32 @@ class MockEmployeeManager:
         emp = next((e for e in self._store.employees if e["employee_id"] == int(employee_id)), None)
         if emp is None or not fields:
             return False
-        for k, v in fields.items():
-            if k in emp:
-                emp[k] = v
-        if "department_id" in fields:
+        updates = {k: v for k, v in fields.items() if k in emp and emp.get(k) != v}
+        if not updates:
+            return False
+        if "monthly_income" in updates and float(updates["monthly_income"]) <= 0:
+            raise ValueError("monthly_income must be positive.")
+        if "job_level" in updates and not (1 <= int(updates["job_level"]) <= 5):
+            raise ValueError("job_level must be between 1 and 5.")
+        if "attrition" in updates and str(updates["attrition"]).upper() not in {"Y", "N"}:
+            raise ValueError("attrition must be 'Y' or 'N'.")
+        if "overtime" in updates and str(updates["overtime"]).upper() not in {"Y", "N"}:
+            raise ValueError("overtime must be 'Y' or 'N'.")
+        for k, v in updates.items():
+            emp[k] = v
+        if "department_id" in updates:
             emp["department_name"] = self._store._dept_map.get(int(emp["department_id"]), "Unknown")
+        if sync_dwh:
+            for h in self._store.scd_history:
+                if h["employee_id"] == int(employee_id) and h["is_current"] == 1:
+                    h["full_name"] = f"{emp['first_name']} {emp['last_name']}"
+                    h["department_id"] = emp["department_id"]
+                    h["department_name"] = emp["department_name"]
+                    h["job_role"] = emp["job_role"]
+                    h["job_level"] = emp["job_level"]
+                    h["monthly_income"] = emp["monthly_income"]
+                    h["attrition"] = emp["attrition"]
+                    h["overtime"] = emp["overtime"]
         return True
 
     def update_employee_department(
@@ -401,23 +446,42 @@ class MockEmployeeManager:
         new_salary: float | None = None,
         new_job_level: int | None = None,
         effective_date: date | str | None = None,
-    ) -> bool:
+        return_details: bool = False,
+    ) -> bool | DepartmentChangeResult:
+        if int(new_department_id) <= 0:
+            raise ValueError("new_department_id must be a positive integer.")
+        if new_salary is not None and float(new_salary) <= 0:
+            raise ValueError("new_salary must be positive.")
+        if new_job_level is not None and not (1 <= int(new_job_level) <= 5):
+            raise ValueError("new_job_level must be between 1 and 5.")
         emp = next((e for e in self._store.employees if e["employee_id"] == int(employee_id)), None)
         if emp is None:
-            return False
+            return DepartmentChangeResult(False, False, False) if return_details else False
         eff = (
             date.fromisoformat(effective_date)
             if isinstance(effective_date, str)
             else (effective_date or date.today())
         )
-        emp["department_id"] = int(new_department_id)
-        emp["department_name"] = self._store._dept_map.get(int(new_department_id), "Unknown")
-        if new_job_role is not None:
-            emp["job_role"] = new_job_role.strip()
-        if new_salary is not None:
-            emp["monthly_income"] = float(new_salary)
-        if new_job_level is not None:
-            emp["job_level"] = int(new_job_level)
+        target_dept = int(new_department_id)
+        if target_dept not in self._store._dept_map:
+            raise ValueError(f"Unknown department_id {target_dept}.")
+        target_role = new_job_role.strip() if new_job_role is not None else emp["job_role"]
+        target_level = int(new_job_level) if new_job_level is not None else int(emp["job_level"])
+        target_salary = float(new_salary) if new_salary is not None else float(emp["monthly_income"])
+
+        if (
+            int(emp["department_id"]) == target_dept
+            and emp["job_role"] == target_role
+            and int(emp["job_level"]) == target_level
+            and float(emp["monthly_income"]) == target_salary
+        ):
+            return DepartmentChangeResult(False, False, False) if return_details else False
+
+        emp["department_id"] = target_dept
+        emp["department_name"] = self._store._dept_map.get(target_dept, "Unknown")
+        emp["job_role"] = target_role
+        emp["monthly_income"] = target_salary
+        emp["job_level"] = target_level
 
         versions = [h for h in self._store.scd_history if h["employee_id"] == int(employee_id)]
         for h in versions:
@@ -447,7 +511,7 @@ class MockEmployeeManager:
                 "snapshot_source_note": "[DEMO] Current active snapshot",
             }
         )
-        return True
+        return DepartmentChangeResult(True, True, True) if return_details else True
 
     def delete_employee(self, employee_id: int) -> bool:
         before = len(self._store.employees)
